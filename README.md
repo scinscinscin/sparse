@@ -107,9 +107,33 @@ console.log(parser.parse().result!.toObject());
 
 ## Exporting and Loading the Parsing Table
 
-You can export the parsing table with `npx @scinorandex/sparse --input=<input> --output=<output> --export`.
+You can export the parsing table with `npx @scinorandex/sparse --input=<grammar> --output=<table>`.
 
 By default, LR(1) states are generated. You can generate LALR(1) states instead by passing the `--lalr` flag (or setting `mode: "lalr1"` in `Sparse.fromProductions`): the resulting table is never larger than the LR(1) one, but generation fails if the grammar is not LALR(1). Using LALR(1) yields a ~35% performance boost over LR(1) for the same grammar (tested on the LoLang example).
+
+### CLI options
+
+```
+Usage: npx @scinorandex/sparse --input=<grammar> --output=<table> [options]
+
+  --input=<file>       Grammar file to read
+  --output=<file>      Where to write the parsing table (created if the directory is missing)
+  --lalr               Generate LALR(1) states instead of LR(1)
+  --on-conflict=<m>    What to do on a shift/reduce conflict: "error" (the default),
+                       "shift" or "reduce" (resolve the conflict with the given preference,
+                       like the dangling-else rule in C)
+  --check              Do not write anything: verify that <output> already matches the grammar
+  --stdout             Print the table to stdout instead of writing it to a file
+  --help, -h           Show the help message
+```
+
+The exit code is `0` on success and `1` on any failure (missing or unreadable file, a grammar error, a conflict, or an out-of-date table under `--check`).
+
+The grammar is checked before generation (see [Grammar checking](#grammar-checking) below): errors abort the build, warnings are printed but the build continues.
+
+Shift/reduce conflicts are reported by default. Pass `--on-conflict=shift` (or `reduce`) to resolve them with the given preference instead - this is how grammars with a dangling `else` (clause) are typically handled. Reduce/reduce conflicts are always an error, because they are a genuine ambiguity with no standard resolution. The same behaviour is available from the library via `generateStates(productions, { conflicts: "shift" })` and `Sparse.fromProductions({ ..., conflicts: "shift" })`.
+
+`--check` regenerates the table in memory and compares it to the existing `<output>` file, reporting the first difference. It never writes, so it is safe to run in CI to detect a table that has drifted from its grammar.
 
 Afterwards, you can create a parser with pre-built states like the following:
 
@@ -129,3 +153,5 @@ async function main() {
 This project was originally written without the use of AI tools, the core LR(1) table generator was written by hand as per the algorithms described in the Dragon Book. Every release prior to v0.1 contained no AI generated code.
 
 OpenCode and Qwen 3.8 27B were to implement performance improvements on the original LR(1) table generator, implement LALR(1) support and partially implement grammar checking.
+
+The v0.2 release (conflict detection, the `--on-conflict` option, table validation, the extended `checkGrammar`, and the CLI's `--check`/`--stdout` flags) was also implemented with OpenCode and Qwen 3.8 27B.

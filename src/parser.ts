@@ -1,5 +1,5 @@
 import { CommonEngine, Slex, Token } from "@scinorandex/slex";
-import { generateStates } from "./generator";
+import { ConflictResolution, generateStates } from "./generator";
 import { Stack } from "./utils/Stack";
 import { Result } from "./utils/Result";
 import { Production } from "./meta/common";
@@ -8,9 +8,14 @@ export type TableAction = { type: "shift" | "reduce" | "goto"; value: number };
 
 export class TableState {
   public readonly actions: Map<string, TableAction>;
+  // The action strings exactly as they appear in the table file, when the state was parsed
+  // from one. Used by validation to reject actions like "q3" that the parser would otherwise
+  // silently interpret.
+  public readonly rawActions: Map<string, string>;
 
-  constructor(actions = new Map<string, TableAction>()) {
+  constructor(actions = new Map<string, TableAction>(), rawActions = new Map<string, string>()) {
     this.actions = actions;
+    this.rawActions = rawActions;
   }
 
   public getTerminalAction(terminal: string): TableAction | undefined {
@@ -52,8 +57,9 @@ export class Sparse<TokenType, Metadata, Node> {
     productions: Production[];
     toStringifiedTokenType: (tokenType: TokenType) => string;
     mode?: "lr1" | "lalr1";
+    conflicts?: ConflictResolution;
   }): Result<Sparse<TokenType, Metadata, Node>> {
-    const statesResult = generateStates(options.productions, { mode: options.mode });
+    const statesResult = generateStates(options.productions, { mode: options.mode, conflicts: options.conflicts });
     if (statesResult.success === false) return statesResult;
     const states = statesResult.value;
 
@@ -70,6 +76,7 @@ export class Sparse<TokenType, Metadata, Node> {
     productions: Production[];
     toStringifiedTokenType: (tokenType: TokenType) => string;
     mode?: "lr1" | "lalr1";
+    conflicts?: ConflictResolution;
   }) {
     const result = Sparse.tryFromProductions<TokenType, Metadata, Node>(options);
     if (result.success === false)

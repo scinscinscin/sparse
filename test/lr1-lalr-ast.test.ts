@@ -186,7 +186,8 @@ async function parse(tablePath: string) {
 }
 
 describe("LoLang AST equivalence", () => {
-  it("produces the same AST with LR(1) and LALR(1) tables", async () => {
+  // Parses the (large) example source twice, so give it a generous timeout.
+  it("produces the same AST with LR(1) and LALR(1) tables", { timeout: 30000 }, async () => {
     const lr1Result = await parse(path.join(loLangDir, "table.txt"));
     const lalrResult = await parse(path.join(loLangDir, "tablelalr.txt"));
 

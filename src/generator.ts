@@ -7,6 +7,17 @@ const EOF_STRING = "[EOF]";
 
 // Creates a list of first sets for each production
 function computeFirstSets(allProductions: Production[]): Result<Map<string, Set<string>>> {
+  // Empty right-hand sides are rejected up front: they are a product of the "? <TOKENS>"
+  // unrolling (a production whose whole rhs is a single optional group) and would otherwise
+  // crash the fixpoint below on rhs[0].
+  for (const production of allProductions)
+    if (production.rhs.length === 0)
+      return {
+        success: false,
+        reason: `Production "${production.identifier}" has an empty right-hand side. Wrap the optional group together with at least one other token, or remove the group.`,
+        token: production.lhs,
+      };
+
   // Initialize the hashmap
   const ret = new Map<string, Set<string>>();
   for (const production of allProductions) ret.set(production.identifier, new Set());
@@ -127,12 +138,23 @@ const FIELD_SEP = "\x01";
 type Item = Production & { dot: number; lookahead: string[]; prodIndex: number; key: string };
 type State = { itemSet: Item[]; kernel: Item; count: number };
 
-export type GeneratorOptions = { mode?: "lr1" | "lalr1" };
+export type ConflictResolution = "error" | "shift" | "reduce";
+export type GeneratorOptions = {
+  mode?: "lr1" | "lalr1";
+  /**
+   * What to do when a state has both a shift and a reduce action for the same terminal.
+   * "error" (the default) rejects the grammar; "shift" and "reduce" resolve the conflict
+   * with the given preference, like the dangling-else rule in C. Reduce/reduce conflicts
+   * are always an error, in every mode.
+   */
+  conflicts?: ConflictResolution;
+};
 export const generateStates = (productions: Production[], options: GeneratorOptions = {}): Result<GeneratorResult> => {
   const followSetsResult = computeFollowSets(productions);
   if (followSetsResult.success == false) return followSetsResult;
 
   const { firstSets, followSets } = followSetsResult.value;
+  const conflictResolution = options.conflicts ?? "error";
 
   // This funciton takes a token and determines what the next lookahead should be
   // The implementation of this function ensures that the table is an LR(1) parsing table
@@ -300,7 +322,20 @@ export const generateStates = (productions: Production[], options: GeneratorOpti
           // for each lookahead in the item, create a new entry in the action table to reduce to the production found
           for (const lookahead of item.lookahead) {
             if (ActionTable[currentState.count] === undefined) ActionTable[currentState.count] = new Map();
-            ActionTable[currentState.count]!.set(lookahead, { action: "reduce", value: reduceValue[item.prodIndex] });
+            const actions = ActionTable[currentState.count]!;
+            const existing = actions.get(lookahead);
+
+            // A state cannot reduce by two different productions on the same lookahead.
+            // (A shift/reduce conflict can only surface when the shift is written, below,
+            // because all reductions of a state are written before any of its shifts.)
+            if (existing !== undefined && existing.action === "reduce" && existing.value !== reduceValue[item.prodIndex])
+              return {
+                success: false,
+                reason: `Reduce/reduce conflict in state ${currentState.count} on "${lookahead}": reduce by production ${existing.value} conflicts with reduce by production ${item.prodIndex}`,
+                token: currentState.kernel.lhs,
+              };
+
+            actions.set(lookahead, { action: "reduce", value: reduceValue[item.prodIndex] });
           }
 
           continue calculateNextItem;
@@ -383,6 +418,22 @@ export const generateStates = (productions: Production[], options: GeneratorOpti
           unprocessedStates.push(newState);
           stateIndexBySignature.set(signature, newState.count);
           existingStateIndex = newState.count;
+        }
+
+        // As with reductions above: a state cannot both shift and reduce on the same terminal.
+        // Depending on the "conflicts" option, the conflict is an error or is resolved by
+        // preferring one of the two actions (the dangling-else rule of C prefers the shift).
+        const existing = ActionTable[currentState.count]!.get(shiftTransition);
+        if (existing !== undefined && existing.action === "reduce") {
+          if (conflictResolution === "error")
+            return {
+              success: false,
+              reason: `Shift/reduce conflict in state ${currentState.count} on "${shiftTransition}": reduce by production ${existing.value} conflicts with shift to state ${existingStateIndex}`,
+              token: currentState.kernel.lhs,
+            };
+
+          if (conflictResolution === "reduce") continue;
+          // "shift": keep the shift and discard the reduce
         }
 
         ActionTable[currentState.count]!.set(shiftTransition, { action: "shift", value: existingStateIndex });
